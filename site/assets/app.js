@@ -222,7 +222,8 @@
         <div class="stamp" aria-label="Data freshness">
           <div><span>DoCA retail &amp; wholesale</span><b class="num">${fmtDate(fr.doca)}</b></div>
           <div><span>Quick commerce snapshot</span><b class="num">${fmtDate(fr.quick_commerce)}</b></div>
-          <div><span>Mandi history (CEDA / Agmarknet)</span><b class="num">to ${fmtDate(fr.ceda)}</b></div>
+          <div><span>Mandi history (Agmarknet)</span><b class="num">to ${fmtDate(fr.ceda)}</b></div>
+          <div><span>Weather in growing belts</span><b class="num">${fmtDate(fr.weather)}</b></div>
           <div><span>Daily mandi feed (data.gov.in)</span><b class="num">${fr.ogd ? fmtDate(fr.ogd) : "Runs from India"}</b></div>
         </div>
       </section>
@@ -334,6 +335,7 @@
       <p class="eyebrow">${esc(kb.group)}</p>
       <h1><span class="dot" style="background:${c.color};width:18px;height:18px"></span>${esc(kb.name)} <span class="local">${esc(kb.local)}</span></h1>
       <div class="meta"><span><i>${esc(kb.botanical)}</i></span><span>${esc(kb.family)}</span><span>${esc(kb.perishability)}</span></div>
+      <p class="asof"><b>Data as of</b> · Mandi prices and arrivals to ${ceda ? monthName(ceda.last_month) : "–"} · Official retail/wholesale ${d.date ? fmtDate(d.date) : "not tracked for this item"} · Weather ${wx ? fmtDate(wx.fetched) : "–"} · Blinkit snapshot ${qItems.length ? fmtDate(qc.captured) : "–"}</p>
       <p class="summary">${esc(kb.summary)}</p>
       <p class="aka">Also called: ${Object.entries(kb.aka || {}).map(([k, v]) => `${esc(v)} <span class="note">(${esc(k)})</span>`).join(" · ")}</p>
       <div class="tiles">${kb.key_numbers.map((k) => `<div class="tile"><div class="lab">${esc(k.label)}</div><div class="val">${esc(k.value)}</div><div class="sub">${esc(k.note)}</div><div class="sub" style="color:var(--faint)">${esc(k.src)}</div></div>`).join("")}</div>
@@ -361,7 +363,7 @@
       ${!d.retail && !ogd ? `<p class="callout" style="margin-top:12px">DoCA does not track ${esc(kb.name.toLowerCase())}. Daily mandi prices for it come from the data.gov.in feed, which the pipeline fetches when run from India (see Method).</p>` : ""}
       ${ceda ? `<div class="panel" style="margin-top:16px"><h3>All-India mandi price since 2008</h3><div class="chart tall"><canvas id="c-hist"></canvas></div>
         <div class="legend"><span><i style="background:${css("--tarp")}"></i>Modal price, monthly</span><span><i style="background:${alpha(css("--tarp"), .25)};height:10px"></i>Min–max range</span></div>
-        <p class="src">Average across reporting APMC markets. Source: CEDA Agri-Market Data (Ashoka University), from Agmarknet.</p></div>
+        <p class="src">Average across reporting APMC markets, from Agmarknet. ${esc(ceda.sources_note || "Source: CEDA Agri-Market Data (Ashoka University).")}</p></div>
       <div class="grid g2" style="margin-top:16px">
         <div class="panel"><h3>Last 120 days of the series</h3><div class="chart short"><canvas id="c-daily"></canvas></div><p class="src">Daily all-India modal, to ${fmtDate(ceda.national_daily.length ? ceda.national_daily[ceda.national_daily.length - 1].t : "")}. CEDA.</p></div>
         <div class="panel"><h3>Yearly average price and arrivals</h3><div class="chart short"><canvas id="c-annual"></canvas></div>
@@ -837,10 +839,14 @@
   // =====================================================================
   async function viewSources() {
     const src = await j("data/sources.json");
+    const health = await opt("data/source_status.json");
     const badge = (u) => /^Yes/.test(u) ? `<span class="badge yes">${esc(u)}</span>` : /^Pipeline|Indirect/.test(u) ? `<span class="badge pipe">${esc(u)}</span>` : `<span class="badge">${esc(u)}</span>`;
     app.innerHTML = `
       <section class="section"><div class="sec-head"><div><p class="eyebrow">Sources</p><h2 class="h-sec">Every source on Indian perishables we found</h2></div><p class="note">Access checked ${fmtDate(src.checked)}.</p></div>
         <p class="lede">${esc(src.access_note)}</p>
+        ${health ? `<div class="tablewrap" style="margin-top:14px"><table class="dt"><thead><tr><th>Source health · ${fmtDate(health.checked)}</th><th>Status</th><th>Latest data</th><th>Last reachable</th></tr></thead>
+          <tbody>${health.sources.map((s) => `<tr><td><b>${esc(s.name)}</b></td><td>${s.reachable ? '<span class="pill cool">Up</span>' : `<span class="pill hot">Down${s.down_since ? " since " + fmtDate(s.down_since) : ""}</span>`}</td><td class="num">${s.data_to ? (s.data_to.length === 7 ? monthName(s.data_to) : fmtDate(s.data_to)) : "–"}</td><td class="num">${s.last_ok ? fmtDate(s.last_ok) : "never from build server"}</td></tr>`).join("")}</tbody></table>
+          <p class="src">${esc(health.note)} Agmarknet and data.gov.in refuse non-Indian networks, so they show as down here.</p></div>` : ""}
         <div class="toc" style="position:static;display:flex;flex-wrap:wrap;gap:4px;border:0;margin-top:12px">${src.groups.map((g) => `<a href="#sources" data-sec="g-${g.id}" style="border:1px solid var(--rule);border-radius:999px;padding:2px 10px;margin:0">${esc(g.title)}</a>`).join("")}</div>
       </section>
       ${src.groups.map((g) => `<section class="section" id="g-${g.id}"><h3 style="font-size:var(--t-lg);margin-bottom:8px">${esc(g.title)}</h3>

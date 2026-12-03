@@ -53,6 +53,7 @@ jobs:
         run: |
           if [ "$(date -u +%u)" = "1" ] || [ "${{ github.event.inputs.full }}" = "true" ]; then
             python pipeline/fetch_ceda.py
+            python pipeline/fetch_idp.py
             python pipeline/fetch_nhb.py --from $(( $(date -u +%Y) - 1 ))
           fi
         continue-on-error: true

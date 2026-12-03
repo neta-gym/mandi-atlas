@@ -181,8 +181,31 @@ def nhb_markups(nhb):
     return sorted(out, key=lambda r: -r["n"])[:12]
 
 
+def splice_idp(slug):
+    """Extend the CEDA history with India Data Portal months after CEDA's last month (same Agmarknet
+    base; Oct 2025 overlap agrees within 1%). Writes the result back so the site charts pick it up."""
+    path = os.path.join(DATA_DIR, "ceda", f"{slug}.json")
+    ceda, idp = read_json(path), read_json(os.path.join(DATA_DIR, "idp", f"{slug}.json"))
+    if not ceda or not idp or not idp.get("national_monthly"):
+        return ceda
+    base = [r for r in ceda["national_monthly"] if r.get("src") != "IDP"]
+    last = base[-1]["t"]
+    add = [{"t": r["t"], "min": r["min"], "max": r["max"], "modal": r["modal"], "qty": r["qty"], "src": "IDP"}
+           for r in idp["national_monthly"] if r["t"] > last and (r.get("markets_days") or 0) > 1000]
+    ceda["national_monthly"] = base + add
+    daily = idp.get("national_daily", [])
+    if daily and (not ceda.get("national_daily") or daily[-1]["t"] > ceda["national_daily"][-1]["t"]):
+        ceda["national_daily"] = [{"t": r["t"], "modal": r["modal"], "min": None, "max": None, "qty": r["qty"]}
+                                  for r in daily[-120:] if (r.get("n") or 0) > 50]
+    ceda["last_month"] = ceda["national_monthly"][-1]["t"]
+    ceda["sources_note"] = (f"CEDA (Ashoka) to {last}; India Data Portal (ISB, Agmarknet new source) "
+                            f"{add[0]['t'] if add else '-'} to {ceda['last_month']}")
+    write_json(path, ceda)
+    return ceda
+
+
 def build(slug, today):
-    ceda = read_json(os.path.join(DATA_DIR, "ceda", f"{slug}.json"))
+    ceda = splice_idp(slug)
     if not ceda:
         return None
     nm = ceda["national_monthly"]
@@ -267,8 +290,52 @@ def build(slug, today):
     return out
 
 
+def source_status(today):
+    """Health of each upstream source: reachable now, last successful fetch, latest data date.
+    Keeps the date a source was last seen working, so the site can say 'down since'."""
+    import urllib.request
+    from common import UA
+    path = os.path.join(DATA_DIR, "source_status.json")
+    prev = {s["id"]: s for s in (read_json(path, {}) or {}).get("sources", [])}
+    probes = {
+        "ceda": ("CEDA Agri-Market Data (Ashoka)", "https://agmarknet.ceda.ashoka.edu.in/api/states"),
+        "idp": ("India Data Portal (ISB)", "https://ckandev.indiadataportal.com/api/3/action/status_show"),
+        "doca": ("DoCA Price Monitoring", "https://fcainfoweb.nic.in/Default.aspx"),
+        "nhb": ("NHB market information", "https://www.nhb.gov.in/OnlineClient/MonthwiseAnnualPriceandArrivalReport.aspx"),
+        "openmeteo": ("Open-Meteo weather", "https://api.open-meteo.com/v1/forecast?latitude=20&longitude=74&daily=temperature_2m_max&forecast_days=1"),
+        "agmarknet": ("Agmarknet / data.gov.in", "https://api.data.gov.in/"),
+    }
+    data_to = {
+        "ceda": max((r["t"] for r in (read_json(os.path.join(DATA_DIR, "ceda", "onion.json"), {}) or {}).get("national_monthly", []) if r.get("src") != "IDP"), default=None),
+        "idp": ((read_json(os.path.join(DATA_DIR, "idp", "onion.json"), {}) or {}).get("national_daily") or [{}])[-1].get("t"),
+        "doca": (read_json(os.path.join(DATA_DIR, "doca", "daily.json"), {}) or {}).get("latest"),
+        "nhb": None,
+        "openmeteo": (read_json(os.path.join(DATA_DIR, "weather", "onion.json"), {}) or {}).get("fetched"),
+        "agmarknet": (read_json(os.path.join(DATA_DIR, "ogd", "onion.json"), {}) or {}).get("date"),
+    }
+    out = []
+    for sid, (name, url) in probes.items():
+        ok = False
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=25) as r:
+                ok = r.status < 400
+        except Exception:
+            ok = False
+        p = prev.get(sid, {})
+        out.append({"id": sid, "name": name, "reachable": ok,
+                    "last_ok": today.isoformat() if ok else p.get("last_ok"),
+                    "down_since": None if ok else (p.get("down_since") or today.isoformat()),
+                    "data_to": data_to.get(sid)})
+    write_json(path, {"checked": today.isoformat(), "note": "Reachability from the build server (outside India).", "sources": out})
+    print("sources:", {s["id"]: s["reachable"] for s in out})
+
+
 def main():
     today = dt.date.today()
+    try:
+        source_status(today)
+    except Exception as e:  # never block the build on monitoring
+        print("source status failed:", e)
     summary = {}
     for slug in COMMODITIES:
         out = build(slug, today)
@@ -303,6 +370,7 @@ def main():
         "freshness": {
             "doca": doca.get("latest"),
             "ceda": max(ceda_to) if ceda_to else None,
+            "weather": (read_json(os.path.join(DATA_DIR, "weather", "onion.json"), {}) or {}).get("fetched"),
             "quick_commerce": qc.get("captured"),
             "ogd": max([d for d in ogd_dates if d], default=None),
             "nhb": max([(read_json(os.path.join(DATA_DIR, "nhb", f"{s}.json"), {}) or {}).get("fetched", "")

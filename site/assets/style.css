@@ -281,3 +281,5 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: var(--s3) var(--s6); justify
   .panel { padding: var(--s4); }
 }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; } }
+.asof { font-size: var(--t-xs); color: var(--muted); border-left: 2px solid var(--turmeric); padding-left: 8px; }
+.asof b { color: var(--ink); font-weight: 600; }
